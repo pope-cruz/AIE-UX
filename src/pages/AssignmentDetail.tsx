@@ -1,62 +1,70 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStore } from '../store'
 import { ACCEPTED, extractFile } from '../extract'
 import { SAMPLE_ESSAYS } from '../seed'
-import { batchStats } from './Assignments'
+import { batchStats } from '../stats'
 import { Bar, Card, CheckPill, Empty, Modal, ReviewPill, ScoreBadge, fmtDate } from '../components/ui'
-import type { Assignment, ReviewStatus, Submission } from '../types'
+import type { Assignment, ReviewStatus, Submission, Workspace } from '../types'
 
 type Filter = 'all' | ReviewStatus | 'failed'
 type Sort = 'score' | 'student' | 'uploaded'
 
 export function AssignmentDetail() {
   const { id } = useParams()
-  const { data, currentUser } = useStore()
-  const assignment = data.assignments.find((a) => a.id === id && a.ownerId === currentUser?.id)
-  const subs = useMemo(() => data.submissions.filter((s) => s.assignmentId === id), [data.submissions, id])
+  const { data, workspaceOf, accessTo, canSeeSubmission, visibleSections } = useStore()
+  const w = workspaceOf(id)
+  const role = accessTo(w)
+  const assignment = role ? data.assignments.find((a) => a.id === id) : undefined
+  const subs = w ? data.submissions.filter((s) => s.assignmentId === id && canSeeSubmission(w, s)) : []
   const [showSettings, setShowSettings] = useState(false)
 
-  if (!assignment)
+  if (!assignment || !w)
     return (
       <div className="page">
         <Empty title="Assignment not found">
-          <Link to="/" className="btn btn-ghost">Back to assignments</Link>
+          <Link to="/" className="btn btn-ghost">Back to classes</Link>
         </Empty>
       </div>
     )
 
   const unconfirmed = subs.filter((s) => !s.studentConfirmed)
+  const scoped = visibleSections(w)
+  const scopeNames = scoped?.map((sid) => w.sections.find((x) => x.id === sid)?.name).filter(Boolean)
 
   return (
     <div className="page">
       <div className="crumbs">
-        <Link to="/">Assignments</Link> <span>/</span> <span>{assignment.title}</span>
+        <Link to="/">Classes</Link> <span>/</span> <Link to={`/classes/${w.id}`}>{w.name}</Link> <span>/</span>{' '}
+        <span>{assignment.title}</span>
       </div>
       <div className="page-head">
         <div>
-          <div className="eyebrow">{assignment.course}</div>
+          <div className="eyebrow">{w.name}</div>
           <h1>{assignment.title}</h1>
           <p className="muted">
-            Due {fmtDate(assignment.dueDate)} · {assignment.roster.length} students on roster ·{' '}
+            Due {fmtDate(assignment.dueDate)} · <Link to={`/classes/${w.id}/roster`}>{w.roster.length} students on class roster</Link> ·{' '}
             {subs.length} submissions
+            {scopeNames && ` · showing ${scopeNames.join(', ')}`}
           </p>
         </div>
-        <button className="btn btn-ghost" onClick={() => setShowSettings(true)}>
-          Roster & settings
-        </button>
+        {role === 'owner' && (
+          <button className="btn btn-ghost" onClick={() => setShowSettings(true)}>
+            Assignment settings
+          </button>
+        )}
       </div>
 
       {subs.length > 0 && <BatchStatus subs={subs} />}
 
-      {unconfirmed.length > 0 && <MatchReview assignment={assignment} subs={unconfirmed} />}
+      {unconfirmed.length > 0 && <MatchReview w={w} subs={unconfirmed} />}
 
-      <Uploader assignment={assignment} startOpen={subs.length === 0} />
+      <Uploader assignment={assignment} w={w} startOpen={subs.length === 0} />
 
-      {subs.length > 0 && <SubmissionTable subs={subs} />}
+      {subs.length > 0 && <SubmissionTable subs={subs} w={w} />}
 
-      {showSettings && <SettingsModal assignment={assignment} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsModal assignment={assignment} w={w} onClose={() => setShowSettings(false)} />}
     </div>
   )
 }
@@ -108,7 +116,7 @@ function Stat({ label, value, tone }: { label: string; value: number | string; t
 
 const OTHER = '__other__'
 
-function MatchReview({ assignment, subs }: { assignment: Assignment; subs: Submission[] }) {
+function MatchReview({ w, subs }: { w: Workspace; subs: Submission[] }) {
   const { confirmStudent } = useStore()
   const [choice, setChoice] = useState<Record<string, string>>({})
   const [other, setOther] = useState<Record<string, string>>({})
@@ -159,17 +167,17 @@ function MatchReview({ assignment, subs }: { assignment: Assignment; subs: Submi
                   onChange={(e) => setChoice({ ...choice, [s.id]: e.target.value })}
                 >
                   <option value="">Select student…</option>
-                  {assignment.roster.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {w.roster.map((r) => (
+                    <option key={r.id} value={r.name}>
+                      {r.name}
                     </option>
                   ))}
-                  <option value={OTHER}>Not on roster…</option>
+                  <option value={OTHER}>Not on class roster…</option>
                 </select>
                 {valueFor(s) === OTHER && (
                   <input
                     className="mt-xs"
-                    placeholder="Student name"
+                    placeholder="Student name (added to the class roster)"
                     value={other[s.id] ?? ''}
                     onChange={(e) => setOther({ ...other, [s.id]: e.target.value })}
                   />
@@ -192,7 +200,7 @@ function MatchReview({ assignment, subs }: { assignment: Assignment; subs: Submi
   )
 }
 
-function Uploader({ assignment, startOpen }: { assignment: Assignment; startOpen: boolean }) {
+function Uploader({ assignment, w, startOpen }: { assignment: Assignment; w: Workspace; startOpen: boolean }) {
   const { addSubmissions } = useStore()
   const [open, setOpen] = useState(startOpen)
   const [drag, setDrag] = useState(false)
@@ -212,7 +220,7 @@ function Uploader({ assignment, startOpen }: { assignment: Assignment; startOpen
 
   const loadSamples = () => {
     const essays = Object.values(SAMPLE_ESSAYS)
-    const names = assignment.roster.length ? assignment.roster : ['Sample Student']
+    const names = w.roster.length ? w.roster.map((r) => r.name) : ['Sample Student']
     const files = essays.map((text, i) => {
       const name = names[i % names.length]
       const [first, ...rest] = name.split(' ')
@@ -246,8 +254,8 @@ function Uploader({ assignment, startOpen }: { assignment: Assignment; startOpen
         <div>
           <h2>Upload essays</h2>
           <p className="muted small">
-            Upload the whole batch at once. Files are matched to students by file name and checked
-            automatically.
+            Upload the whole batch at once, any section. Files are matched to the class roster by file name and
+            checked automatically.
           </p>
         </div>
         <button className="btn-icon" onClick={() => setOpen(false)} aria-label="Hide uploader">
@@ -294,8 +302,14 @@ function Uploader({ assignment, startOpen }: { assignment: Assignment; startOpen
   )
 }
 
-function SubmissionTable({ subs }: { subs: Submission[] }) {
-  const { retry } = useStore()
+function SubmissionTable({ subs, w }: { subs: Submission[]; w: Workspace }) {
+  const { retry, sectionOf, visibleSections } = useStore()
+  const [section, setSection] = useState('all')
+  const allowed = visibleSections(w)
+  const sections = allowed ? w.sections.filter((x) => allowed.includes(x.id)) : w.sections
+  const showSections = w.sections.length > 1
+  const sectionName = (s: Submission) => w.sections.find((x) => x.id === sectionOf(w, s.student))?.name
+  const shortSection = (name: string) => name.replace(/^section\s+/i, '')
   const navigate = useNavigate()
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('score')
@@ -309,6 +323,7 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
   }
 
   const rows = subs
+    .filter((s) => section === 'all' || sectionOf(w, s.student) === section)
     .filter((s) =>
       filter === 'all' ? true : filter === 'failed' ? s.status === 'failed' : s.reviewStatus === filter,
     )
@@ -336,6 +351,17 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
             </button>
           ))}
         </div>
+        <div className="row">
+        {showSections && sections.length > 1 && (
+          <select value={section} onChange={(e) => setSection(e.target.value)} aria-label="Section">
+            <option value="all">All sections</option>
+            {sections.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        )}
         <label className="small muted sort">
           Sort by{' '}
           <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
@@ -344,6 +370,7 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
             <option value="uploaded">Most recently uploaded</option>
           </select>
         </label>
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="muted pad">Nothing here.</p>
@@ -352,6 +379,7 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
           <thead>
             <tr>
               <th>Student</th>
+              {showSections && <th>Section</th>}
               <th>File</th>
               <th>Check</th>
               <th>AI similarity</th>
@@ -363,13 +391,22 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
             {rows.map((s) => (
               <tr key={s.id} onClick={() => navigate(`/submissions/${s.id}`)}>
                 <td>
-                  <strong>{s.student ?? 'Unassigned'}</strong>
-                  {!s.studentConfirmed && <div className="small warn-text">Student not confirmed</div>}
+                  <strong className="nowrap">{s.student ?? 'Unassigned'}</strong>
+                  {!s.studentConfirmed && <div className="small warn-text nowrap">Student not confirmed</div>}
                 </td>
+                {showSections && (
+                  <td className="small nowrap" title={sectionName(s)}>
+                    {sectionName(s) ? shortSection(sectionName(s)!) : <span className="muted">—</span>}
+                  </td>
+                )}
                 <td className="file small">{s.fileName}</td>
                 <td>
                   <CheckPill status={s.status} />
-                  {s.status === 'failed' && s.error && <div className="small muted clip">{s.error}</div>}
+                  {s.status === 'failed' && s.error && (
+                    <div className="small muted clip clip-sm" title={s.error}>
+                      {s.error}
+                    </div>
+                  )}
                 </td>
                 <td>
                   {s.result && s.status === 'checked' ? (
@@ -409,52 +446,39 @@ function SubmissionTable({ subs }: { subs: Submission[] }) {
   )
 }
 
-function SettingsModal({ assignment, onClose }: { assignment: Assignment; onClose: () => void }) {
+function SettingsModal({ assignment, w, onClose }: { assignment: Assignment; w: Workspace; onClose: () => void }) {
   const { updateAssignment, deleteAssignment } = useStore()
   const navigate = useNavigate()
   const [title, setTitle] = useState(assignment.title)
-  const [course, setCourse] = useState(assignment.course)
   const [dueDate, setDueDate] = useState(assignment.dueDate)
-  const [roster, setRoster] = useState(assignment.roster.join('\n'))
 
   const save = () => {
-    updateAssignment(assignment.id, {
-      title: title.trim() || assignment.title,
-      course: course.trim(),
-      dueDate,
-      roster: roster.split('\n').map((r) => r.trim()).filter(Boolean),
-    })
+    updateAssignment(assignment.id, { title: title.trim() || assignment.title, dueDate })
     onClose()
   }
 
   const remove = () => {
     if (confirm('Delete this assignment and all of its submissions? This can’t be undone.')) {
       deleteAssignment(assignment.id)
-      navigate('/')
+      navigate(`/classes/${w.id}`)
     }
   }
 
   return (
-    <Modal title="Roster & settings" onClose={onClose}>
+    <Modal title="Assignment settings" onClose={onClose}>
       <div className="stack">
         <label className="field">
           <span>Title</span>
           <input value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
-        <div className="row">
-          <label className="field grow">
-            <span>Course</span>
-            <input value={course} onChange={(e) => setCourse(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>Due date</span>
-            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          </label>
-        </div>
         <label className="field">
-          <span>Roster (one name per line)</span>
-          <textarea rows={8} value={roster} onChange={(e) => setRoster(e.target.value)} />
+          <span>Due date</span>
+          <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
         </label>
+        <p className="small muted">
+          The roster and graders belong to the class, not this assignment.{' '}
+          <Link to={`/classes/${w.id}/roster`}>Edit the {w.name} roster</Link>
+        </p>
         <div className="row between">
           <button className="btn btn-danger-ghost" onClick={remove}>
             Delete assignment

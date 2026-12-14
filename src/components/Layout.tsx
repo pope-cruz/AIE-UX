@@ -1,10 +1,12 @@
 import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useStore } from '../store'
+import { ROLE_LABEL } from './ui'
 
 export function Layout() {
   const { currentUser, signOut } = useStore()
   const { pathname } = useLocation()
+  const inClass = /^\/(classes|assignments|submissions)\//.test(pathname)
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [pathname])
@@ -18,11 +20,11 @@ export function Layout() {
             <span className="brand-name">Essay Review</span>
           </NavLink>
           <nav className="nav">
-            <NavLink to="/" end>
-              Assignments
+            <NavLink to="/" className={({ isActive }) => (isActive || inClass ? 'active' : '')} end>
+              Classes
             </NavLink>
             <NavLink to="/how-scores-work">How scores work</NavLink>
-            {currentUser.role === 'admin' && <NavLink to="/admin">People & access</NavLink>}
+            {currentUser.role === 'admin' && <NavLink to="/admin">Faculty access</NavLink>}
           </nav>
           <div className="user">
             <span className="avatar" aria-hidden>
@@ -30,7 +32,7 @@ export function Layout() {
             </span>
             <span className="user-name">
               {currentUser.name}
-              <small>{currentUser.role === 'admin' ? 'Administrator' : 'Lecturer'}</small>
+              <small>{ROLE_LABEL[currentUser.role]}</small>
             </span>
             <button className="btn btn-ghost btn-sm" onClick={signOut}>
               Sign out

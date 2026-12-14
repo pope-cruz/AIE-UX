@@ -97,8 +97,10 @@ textarea { resize: vertical; width: 100%; }
 .small { font-size: 0.83rem; }
 .muted { color: var(--muted); }
 .cap { text-transform: capitalize; }
+.nowrap { white-space: nowrap; }
 .warn-text { color: var(--amber); }
 .clip { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-sm { max-width: 160px; }
 .file { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); }
 
 /* ---------- controls ---------- */
@@ -259,6 +261,26 @@ textarea { resize: vertical; width: 100%; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
 .modal-head h2 { margin: 0; }
 .empty { text-align: center; padding: 3rem 1rem; background: var(--surface); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+
+/* Class workspaces */
+.notice:not(.notice-ok):not(.notice-warn) { background: var(--accent-soft); color: #2a3470; }
+.chip-accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.page-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--line); margin-bottom: -0.25rem; }
+.page-tabs a { color: var(--muted); font-weight: 550; padding: 0.55rem 0.85rem; border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 0.4rem; }
+.page-tabs a:hover { color: var(--text); text-decoration: none; }
+.page-tabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
+.page-tabs .count { font-size: 0.75rem; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 0.45rem; color: var(--muted); }
+.section-picker { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.toggle { border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted); border-radius: 999px; font-size: 0.78rem; font-weight: 550; padding: 0.2rem 0.65rem; cursor: pointer; }
+.toggle:hover { color: var(--text); }
+.toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.add-students { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); background: #fbfbf9; }
+.pad-notice { margin: 0.75rem 1.25rem; }
+
+@media (max-width: 1120px) {
+  .table th, .table td { padding-left: 0.6rem; padding-right: 0.6rem; }
+  .table th:first-child, .table td:first-child { padding-left: 1rem; }
+}
 
 @media (max-width: 960px) {
   .review { grid-template-columns: 1fr; }

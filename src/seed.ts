@@ -1,7 +1,7 @@
 import { analyze } from './detect'
-import type { AppData, Assignment, Submission } from './types'
+import type { AppData, Assignment, RosterStudent, Submission, Workspace } from './types'
 
-export const DATA_VERSION = 1
+export const DATA_VERSION = 2
 
 const now = Date.now()
 const daysAgo = (d: number) => new Date(now - d * 86400000).toISOString()
@@ -53,44 +53,89 @@ It is essential to recognize that algorithms reflect the priorities of the peopl
 My conclusion is that automation in hospitals is ethical only when the people being scheduled can override it.`,
 }
 
-const roster1 = [
-  'Maya Johnson',
-  'Daniel Okafor',
-  'Priya Raman',
-  'Lucas Moreau',
-  'Hannah Kim',
-  'Mateo García',
-  'Aisha Bello',
-  'Ethan Walsh',
-]
+const student = (id: string, name: string, sectionId: string | null): RosterStudent => ({ id, name, sectionId })
+
+const englWorkspace: Workspace = {
+  id: 'w-engl101',
+  ownerId: 'm-admin',
+  name: 'ENGL 101 · Writing the Essay',
+  term: 'Fall 2026',
+  sections: [
+    { id: 'sec-001', name: 'Section 001' },
+    { id: 'sec-002', name: 'Section 002' },
+  ],
+  roster: [
+    student('st1', 'Maya Johnson', 'sec-001'),
+    student('st2', 'Daniel Okafor', 'sec-001'),
+    student('st3', 'Priya Raman', 'sec-001'),
+    student('st4', 'Lucas Moreau', 'sec-001'),
+    student('st5', 'Hannah Kim', 'sec-002'),
+    student('st6', 'Mateo García', 'sec-002'),
+    student('st7', 'Aisha Bello', 'sec-002'),
+    student('st8', 'Ethan Walsh', 'sec-002'),
+  ],
+  graders: [{ memberId: 'm-grader', sectionIds: ['sec-001'], addedAt: daysAgo(9) }],
+  graderLink: { token: 'grade-4c9e2b', createdAt: daysAgo(20), active: true, uses: 1 },
+  createdAt: daysAgo(21),
+}
+
+const educWorkspace: Workspace = {
+  id: 'w-educ210',
+  ownerId: 'm-admin',
+  name: 'EDUC 210 · Learning & Technology',
+  term: 'Fall 2026',
+  sections: [{ id: 'sec-educ-a', name: 'Section A' }],
+  roster: [
+    student('st9', 'Jordan Lee', 'sec-educ-a'),
+    student('st10', 'Sofia Rossi', 'sec-educ-a'),
+    student('st11', 'Noah Patel', 'sec-educ-a'),
+    student('st12', 'Grace Mensah', 'sec-educ-a'),
+  ],
+  graders: [],
+  graderLink: { token: 'grade-7d21aa', createdAt: daysAgo(3), active: true, uses: 0 },
+  createdAt: daysAgo(3),
+}
+
+const psycWorkspace: Workspace = {
+  id: 'w-psyc330',
+  ownerId: 'm-lecturer',
+  name: 'PSYC 330 · Research Methods',
+  term: 'Fall 2026',
+  sections: [{ id: 'sec-psyc-1', name: 'Section 1' }],
+  roster: [
+    student('st13', 'Chris Doyle', 'sec-psyc-1'),
+    student('st14', 'Fatima Haddad', 'sec-psyc-1'),
+    student('st15', 'Ben Ortiz', 'sec-psyc-1'),
+  ],
+  graders: [],
+  graderLink: { token: 'grade-b03f9e', createdAt: daysAgo(10), active: false, uses: 0 },
+  createdAt: daysAgo(11),
+}
 
 const assignment1: Assignment = {
   id: 'a-ethics',
-  ownerId: 'm-admin',
+  workspaceId: englWorkspace.id,
   title: 'Essay 1: The Ethics of Automation',
-  course: 'ENGL 101 · Writing the Essay',
   dueDate: daysAgo(3).slice(0, 10),
-  roster: roster1,
+  createdBy: 'm-admin',
   createdAt: daysAgo(14),
 }
 
 const assignment2: Assignment = {
   id: 'a-reflection',
-  ownerId: 'm-admin',
+  workspaceId: educWorkspace.id,
   title: 'Reflection: Learning With and Without AI',
-  course: 'EDUC 210 · Learning & Technology',
   dueDate: daysAgo(-7).slice(0, 10),
-  roster: ['Jordan Lee', 'Sofia Rossi', 'Noah Patel', 'Grace Mensah'],
+  createdBy: 'm-admin',
   createdAt: daysAgo(2),
 }
 
 const assignment3: Assignment = {
   id: 'a-lit-review',
-  ownerId: 'm-lecturer',
+  workspaceId: psycWorkspace.id,
   title: 'Literature Review Draft',
-  course: 'PSYC 330 · Research Methods',
   dueDate: daysAgo(1).slice(0, 10),
-  roster: ['Chris Doyle', 'Fatima Haddad', 'Ben Ortiz'],
+  createdBy: 'm-lecturer',
   createdAt: daysAgo(10),
 }
 
@@ -174,7 +219,15 @@ export function createSeed(): AppData {
         email: 'l.haddad@aie.demo',
         role: 'lecturer',
         joinedAt: daysAgo(5),
-        via: 'invite-link',
+        via: 'email-invite',
+      },
+      {
+        id: 'm-grader',
+        name: 'Tomás Reyes',
+        email: 'tomas.reyes@aie.demo',
+        role: 'grader',
+        joinedAt: daysAgo(9),
+        via: 'grader-link',
       },
     ],
     invites: [
@@ -188,7 +241,7 @@ export function createSeed(): AppData {
         status: 'pending',
       },
     ],
-    inviteLink: { token: 'join-4c9e2b', createdAt: daysAgo(20), active: true, uses: 1 },
+    workspaces: [englWorkspace, educWorkspace, psycWorkspace],
     assignments: [assignment1, assignment2, assignment3],
     submissions,
     currentUserId: null,
