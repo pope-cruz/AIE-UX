@@ -309,6 +309,7 @@ function SubmissionTable({ subs, w }: { subs: Submission[]; w: Workspace }) {
   const sections = allowed ? w.sections.filter((x) => allowed.includes(x.id)) : w.sections
   const showSections = w.sections.length > 1
   const sectionName = (s: Submission) => w.sections.find((x) => x.id === sectionOf(w, s.student))?.name
+  const shortSection = (name: string) => name.replace(/^section\s+/i, '')
   const navigate = useNavigate()
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('score')
@@ -390,14 +391,22 @@ function SubmissionTable({ subs, w }: { subs: Submission[]; w: Workspace }) {
             {rows.map((s) => (
               <tr key={s.id} onClick={() => navigate(`/submissions/${s.id}`)}>
                 <td>
-                  <strong>{s.student ?? 'Unassigned'}</strong>
-                  {!s.studentConfirmed && <div className="small warn-text">Student not confirmed</div>}
+                  <strong className="nowrap">{s.student ?? 'Unassigned'}</strong>
+                  {!s.studentConfirmed && <div className="small warn-text nowrap">Student not confirmed</div>}
                 </td>
-                {showSections && <td className="small">{sectionName(s) ?? <span className="muted">—</span>}</td>}
+                {showSections && (
+                  <td className="small nowrap" title={sectionName(s)}>
+                    {sectionName(s) ? shortSection(sectionName(s)!) : <span className="muted">—</span>}
+                  </td>
+                )}
                 <td className="file small">{s.fileName}</td>
                 <td>
                   <CheckPill status={s.status} />
-                  {s.status === 'failed' && s.error && <div className="small muted clip">{s.error}</div>}
+                  {s.status === 'failed' && s.error && (
+                    <div className="small muted clip clip-sm" title={s.error}>
+                      {s.error}
+                    </div>
+                  )}
                 </td>
                 <td>
                   {s.result && s.status === 'checked' ? (
