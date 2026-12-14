@@ -2,7 +2,8 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { Admin } from './pages/Admin'
 import { AssignmentDetail } from './pages/AssignmentDetail'
-import { Assignments } from './pages/Assignments'
+import { ClassWorkspace } from './pages/ClassWorkspace'
+import { Classes } from './pages/Classes'
 import { HowScoresWork } from './pages/HowScoresWork'
 import { Join } from './pages/Join'
 import { SignIn } from './pages/SignIn'
@@ -18,7 +19,10 @@ function AppRoutes() {
         <Route path="*" element={<SignIn />} />
       ) : (
         <Route element={<Layout />}>
-          <Route index element={<Assignments />} />
+          <Route index element={<Classes />} />
+          <Route path="classes/:id" element={<ClassWorkspace tab="assignments" />} />
+          <Route path="classes/:id/roster" element={<ClassWorkspace tab="roster" />} />
+          <Route path="classes/:id/graders" element={<ClassWorkspace tab="graders" />} />
           <Route path="assignments/:id" element={<AssignmentDetail />} />
           <Route path="submissions/:id" element={<SubmissionDetail />} />
           <Route path="how-scores-work" element={<HowScoresWork />} />

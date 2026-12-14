@@ -3,7 +3,17 @@ import type { ReactNode } from 'react'
 import { analyze, hash } from './detect'
 import { guessStudent } from './matching'
 import { createSeed, DATA_VERSION } from './seed'
-import type { AppData, Assignment, Member, ReviewStatus, Role, Submission } from './types'
+import type {
+  AppData,
+  Assignment,
+  FacultyRole,
+  Member,
+  ReviewStatus,
+  RosterStudent,
+  Submission,
+  Workspace,
+  WorkspaceGrader,
+} from './types'
 
 const STORAGE_KEY = 'aie-ux-data'
 const MAX_CONCURRENT = 2
@@ -108,9 +118,43 @@ function useAppState() {
     return () => map.forEach((t) => clearTimeout(t))
   }, [])
 
-  // ---- Auth & membership ------------------------------------------------
+  // ---- Access -----------------------------------------------------------
   const currentUser = data.members.find((m) => m.id === data.currentUserId) ?? null
 
+  /** 'owner' manages the class; 'grader' reviews submissions in their sections. */
+  const accessTo = (w: Workspace | undefined): 'owner' | 'grader' | null => {
+    if (!w || !currentUser) return null
+    if (w.ownerId === currentUser.id) return 'owner'
+    if (w.graders.some((g) => g.memberId === currentUser.id)) return 'grader'
+    return null
+  }
+
+  const myWorkspaces = data.workspaces.filter((w) => accessTo(w) !== null)
+
+  const workspaceOf = (assignmentId: string | undefined) => {
+    const a = data.assignments.find((x) => x.id === assignmentId)
+    return a ? data.workspaces.find((w) => w.id === a.workspaceId) : undefined
+  }
+
+  const sectionOf = (w: Workspace, studentName: string | null) =>
+    studentName ? (w.roster.find((r) => r.name === studentName)?.sectionId ?? null) : null
+
+  /** The sections the current user may see in a class, or null for all of them. */
+  const visibleSections = (w: Workspace): string[] | null => {
+    if (accessTo(w) === 'owner') return null
+    const g = w.graders.find((x) => x.memberId === currentUser?.id)
+    return g && g.sectionIds.length ? g.sectionIds : null
+  }
+
+  const canSeeSubmission = (w: Workspace, s: Submission) => {
+    if (!accessTo(w)) return false
+    const allowed = visibleSections(w)
+    if (!allowed || s.student === null) return true // unmatched files stay visible so anyone can match them
+    const sec = sectionOf(w, s.student)
+    return sec !== null && allowed.includes(sec)
+  }
+
+  // ---- Sign-in & joining ------------------------------------------------
   const signIn = (email: string): SignInResult => {
     const e = email.trim().toLowerCase()
     const member = data.members.find((m) => m.email.toLowerCase() === e)
@@ -121,6 +165,12 @@ function useAppState() {
     const invite = data.invites.find((i) => i.email.toLowerCase() === e && i.status === 'pending')
     if (invite) return { ok: false, reason: 'needs-name', inviteId: invite.id }
     return { ok: false, reason: 'not-invited' }
+  }
+
+  const addGrader = (w: Workspace, memberId: string, sectionIds: string[]): Workspace => {
+    if (w.ownerId === memberId || w.graders.some((g) => g.memberId === memberId)) return w
+    const g: WorkspaceGrader = { memberId, sectionIds, addedAt: nowIso() }
+    return { ...w, graders: [...w.graders, g] }
   }
 
   const acceptEmailInvite = (inviteId: string, name: string) => {
@@ -138,56 +188,59 @@ function useAppState() {
       return {
         ...d,
         members: [...d.members, member],
+        workspaces: inv.workspaceId
+          ? d.workspaces.map((w) => (w.id === inv.workspaceId ? addGrader(w, member.id, inv.sectionIds ?? []) : w))
+          : d.workspaces,
         invites: d.invites.map((i) => (i.id === inviteId ? { ...i, status: 'accepted' } : i)),
         currentUserId: member.id,
       }
     })
   }
 
-  const joinWithLink = (name: string, email: string): { ok: boolean; error?: string } => {
+  /** Join a class as a grader through its grader invite link. */
+  const joinAsGrader = (workspaceId: string, name: string, email: string) => {
     const e = email.trim().toLowerCase()
-    const existing = data.members.find((m) => m.email.toLowerCase() === e)
-    if (existing) {
-      setData((d) => ({ ...d, currentUserId: existing.id }))
-      return { ok: true }
-    }
-    const member: Member = {
-      id: uid('m'),
-      name: name.trim(),
-      email: e,
-      role: 'lecturer',
-      joinedAt: nowIso(),
-      via: 'invite-link',
-    }
-    setData((d) => ({
-      ...d,
-      members: [...d.members, member],
-      inviteLink: { ...d.inviteLink, uses: d.inviteLink.uses + 1 },
-      currentUserId: member.id,
-    }))
-    return { ok: true }
+    setData((d) => {
+      const existing = d.members.find((m) => m.email.toLowerCase() === e)
+      const member: Member = existing ?? {
+        id: uid('m'),
+        name: name.trim(),
+        email: e,
+        role: 'grader',
+        joinedAt: nowIso(),
+        via: 'grader-link',
+      }
+      return {
+        ...d,
+        members: existing ? d.members : [...d.members, member],
+        workspaces: d.workspaces.map((w) =>
+          w.id === workspaceId
+            ? { ...addGrader(w, member.id, []), graderLink: { ...w.graderLink, uses: w.graderLink.uses + 1 } }
+            : w,
+        ),
+        currentUserId: member.id,
+      }
+    })
   }
 
   const signOut = () => setData((d) => ({ ...d, currentUserId: null }))
 
-  const sendInvite = (email: string, role: Role): { ok: boolean; error?: string } => {
+  // ---- Faculty access (admin) -------------------------------------------
+  const sendInvite = (email: string, role: FacultyRole): { ok: boolean; error?: string } => {
     const e = email.trim().toLowerCase()
-    if (data.members.some((m) => m.email.toLowerCase() === e))
-      return { ok: false, error: 'That person already has access.' }
+    const existing = data.members.find((m) => m.email.toLowerCase() === e)
+    if (existing && existing.role !== 'grader') return { ok: false, error: 'That person is already on the faculty list.' }
+    if (existing) {
+      // A grader becoming faculty keeps their account and classes.
+      setData((d) => ({ ...d, members: d.members.map((m) => (m.id === existing.id ? { ...m, role } : m)) }))
+      return { ok: true }
+    }
     if (data.invites.some((i) => i.email.toLowerCase() === e && i.status === 'pending'))
       return { ok: false, error: 'An invitation is already pending for that email.' }
     setData((d) => ({
       ...d,
       invites: [
-        {
-          id: uid('i'),
-          email: e,
-          role,
-          token: token('inv'),
-          sentAt: nowIso(),
-          invitedBy: d.currentUserId ?? '',
-          status: 'pending',
-        },
+        { id: uid('i'), email: e, role, token: token('inv'), sentAt: nowIso(), invitedBy: d.currentUserId ?? '', status: 'pending' },
         ...d.invites,
       ],
     }))
@@ -206,27 +259,164 @@ function useAppState() {
       invites: d.invites.map((i) => (i.id === id ? { ...i, status: 'revoked' } : i)),
     }))
 
-  const regenerateLink = () =>
-    setData((d) => ({
-      ...d,
-      inviteLink: { token: token('join'), createdAt: nowIso(), active: true, uses: 0 },
-    }))
-
-  const setLinkActive = (active: boolean) =>
-    setData((d) => ({ ...d, inviteLink: { ...d.inviteLink, active } }))
-
-  const setMemberRole = (id: string, role: Role) =>
+  const setMemberRole = (id: string, role: FacultyRole) =>
     setData((d) => ({ ...d, members: d.members.map((m) => (m.id === id ? { ...m, role } : m)) }))
 
-  const removeMember = (id: string) =>
-    setData((d) => ({ ...d, members: d.members.filter((m) => m.id !== id) }))
+  // ---- Class workspaces --------------------------------------------------
+  const updateWorkspace = (id: string, fn: (w: Workspace) => Workspace) =>
+    setData((d) => ({ ...d, workspaces: d.workspaces.map((w) => (w.id === id ? fn(w) : w)) }))
+
+  const createWorkspace = (input: {
+    name: string
+    term: string
+    sections: string[]
+    roster: { name: string; section: string | null }[]
+  }) => {
+    const sectionNames = input.sections.length ? input.sections : ['Section 1']
+    const sections = sectionNames.map((name) => ({ id: uid('sec'), name }))
+    const findSection = (label: string | null) =>
+      label ? (sections.find((x) => x.name.toLowerCase() === label.toLowerCase() || x.name.toLowerCase().endsWith(` ${label.toLowerCase()}`))?.id ?? null) : null
+    const w: Workspace = {
+      id: uid('w'),
+      ownerId: data.currentUserId ?? '',
+      name: input.name,
+      term: input.term,
+      sections,
+      roster: input.roster.map((r) => ({
+        id: uid('st'),
+        name: r.name,
+        sectionId: findSection(r.section) ?? (sections.length === 1 ? sections[0].id : null),
+      })),
+      graders: [],
+      graderLink: { token: token('grade'), createdAt: nowIso(), active: true, uses: 0 },
+      createdAt: nowIso(),
+    }
+    setData((d) => ({ ...d, workspaces: [w, ...d.workspaces] }))
+    return w.id
+  }
+
+  const renameWorkspace = (id: string, name: string, term: string) =>
+    updateWorkspace(id, (w) => ({ ...w, name, term }))
+
+  const deleteWorkspace = (id: string) =>
+    setData((d) => {
+      const gone = new Set(d.assignments.filter((a) => a.workspaceId === id).map((a) => a.id))
+      return {
+        ...d,
+        workspaces: d.workspaces.filter((w) => w.id !== id),
+        assignments: d.assignments.filter((a) => !gone.has(a.id)),
+        submissions: d.submissions.filter((s) => !gone.has(s.assignmentId)),
+        invites: d.invites.map((i) => (i.workspaceId === id && i.status === 'pending' ? { ...i, status: 'revoked' } : i)),
+      }
+    })
+
+  const addSection = (wid: string, name: string) =>
+    updateWorkspace(wid, (w) => ({ ...w, sections: [...w.sections, { id: uid('sec'), name }] }))
+
+  const renameSection = (wid: string, sectionId: string, name: string) =>
+    updateWorkspace(wid, (w) => ({
+      ...w,
+      sections: w.sections.map((x) => (x.id === sectionId ? { ...x, name } : x)),
+    }))
+
+  const removeSection = (wid: string, sectionId: string) =>
+    updateWorkspace(wid, (w) => ({
+      ...w,
+      sections: w.sections.filter((x) => x.id !== sectionId),
+      roster: w.roster.map((r) => (r.sectionId === sectionId ? { ...r, sectionId: null } : r)),
+      graders: w.graders.map((g) => ({ ...g, sectionIds: g.sectionIds.filter((x) => x !== sectionId) })),
+    }))
+
+  /** Adds students, skipping names already on the roster. Returns how many were added. */
+  const addStudents = (wid: string, names: string[], sectionId: string | null) => {
+    const w = data.workspaces.find((x) => x.id === wid)
+    if (!w) return 0
+    const have = new Set(w.roster.map((r) => r.name.toLowerCase()))
+    const fresh: RosterStudent[] = []
+    for (const n of names) {
+      const name = n.trim()
+      if (!name || have.has(name.toLowerCase())) continue
+      have.add(name.toLowerCase())
+      fresh.push({ id: uid('st'), name, sectionId })
+    }
+    updateWorkspace(wid, (x) => ({ ...x, roster: [...x.roster, ...fresh] }))
+    return fresh.length
+  }
+
+  const setStudentSection = (wid: string, studentId: string, sectionId: string | null) =>
+    updateWorkspace(wid, (w) => ({
+      ...w,
+      roster: w.roster.map((r) => (r.id === studentId ? { ...r, sectionId } : r)),
+    }))
+
+  const removeStudent = (wid: string, studentId: string) =>
+    updateWorkspace(wid, (w) => ({ ...w, roster: w.roster.filter((r) => r.id !== studentId) }))
+
+  const setGraderSections = (wid: string, memberId: string, sectionIds: string[]) =>
+    updateWorkspace(wid, (w) => ({
+      ...w,
+      graders: w.graders.map((g) => (g.memberId === memberId ? { ...g, sectionIds } : g)),
+    }))
+
+  const removeGrader = (wid: string, memberId: string) =>
+    updateWorkspace(wid, (w) => ({ ...w, graders: w.graders.filter((g) => g.memberId !== memberId) }))
+
+  /**
+   * Invite a grader by email. Someone who already has an account (a grader in
+   * another class, or a faculty colleague) is added to the class directly.
+   */
+  const inviteGrader = (
+    wid: string,
+    email: string,
+    sectionIds: string[],
+  ): { ok: boolean; added?: boolean; error?: string } => {
+    const e = email.trim().toLowerCase()
+    const w = data.workspaces.find((x) => x.id === wid)
+    if (!w) return { ok: false, error: 'Class not found.' }
+    const existing = data.members.find((m) => m.email.toLowerCase() === e)
+    if (existing) {
+      if (existing.id === w.ownerId) return { ok: false, error: 'That’s the class instructor.' }
+      if (w.graders.some((g) => g.memberId === existing.id)) return { ok: false, error: 'Already a grader for this class.' }
+      updateWorkspace(wid, (x) => addGrader(x, existing.id, sectionIds))
+      return { ok: true, added: true }
+    }
+    if (data.invites.some((i) => i.email.toLowerCase() === e && i.status === 'pending' && i.workspaceId === wid))
+      return { ok: false, error: 'An invitation is already pending for that email.' }
+    setData((d) => ({
+      ...d,
+      invites: [
+        {
+          id: uid('i'),
+          email: e,
+          role: 'grader',
+          token: token('inv'),
+          sentAt: nowIso(),
+          invitedBy: d.currentUserId ?? '',
+          status: 'pending',
+          workspaceId: wid,
+          sectionIds,
+        },
+        ...d.invites,
+      ],
+    }))
+    return { ok: true }
+  }
+
+  const regenerateGraderLink = (wid: string) =>
+    updateWorkspace(wid, (w) => ({
+      ...w,
+      graderLink: { token: token('grade'), createdAt: nowIso(), active: true, uses: 0 },
+    }))
+
+  const setGraderLinkActive = (wid: string, active: boolean) =>
+    updateWorkspace(wid, (w) => ({ ...w, graderLink: { ...w.graderLink, active } }))
 
   // ---- Assignments & submissions ----------------------------------------
-  const createAssignment = (a: Pick<Assignment, 'title' | 'course' | 'dueDate' | 'roster'>) => {
+  const createAssignment = (a: Pick<Assignment, 'workspaceId' | 'title' | 'dueDate'>) => {
     const assignment: Assignment = {
       ...a,
       id: uid('a'),
-      ownerId: data.currentUserId ?? '',
+      createdBy: data.currentUserId ?? '',
       createdAt: nowIso(),
     }
     setData((d) => ({ ...d, assignments: [assignment, ...d.assignments] }))
@@ -247,8 +437,7 @@ function useAppState() {
     }))
 
   const addSubmissions = (assignmentId: string, files: UploadedFile[]) => {
-    const assignment = data.assignments.find((a) => a.id === assignmentId)
-    const roster = assignment?.roster ?? []
+    const roster = (workspaceOf(assignmentId)?.roster ?? []).map((r) => r.name)
     const created: Submission[] = files.map((f) => {
       const { student, confidence } = guessStudent(f.fileName, f.text, roster)
       return {
@@ -271,17 +460,18 @@ function useAppState() {
     return created
   }
 
+  /** Confirm a file's student. A name not on the class roster is added to it (no section yet). */
   const confirmStudent = (id: string, student: string) => {
     setData((d) => {
       const s = d.submissions.find((x) => x.id === id)
-      const assignments = d.assignments.map((a) =>
-        a.id === s?.assignmentId && !a.roster.includes(student)
-          ? { ...a, roster: [...a.roster, student] }
-          : a,
-      )
+      const a = d.assignments.find((x) => x.id === s?.assignmentId)
       return {
         ...d,
-        assignments,
+        workspaces: d.workspaces.map((w) =>
+          w.id === a?.workspaceId && !w.roster.some((r) => r.name === student)
+            ? { ...w, roster: [...w.roster, { id: uid('st'), name: student, sectionId: null }] }
+            : w,
+        ),
         submissions: d.submissions.map((x) =>
           x.id === id ? { ...x, student, studentConfirmed: true } : x,
         ),
@@ -311,17 +501,34 @@ function useAppState() {
   return {
     data,
     currentUser,
+    accessTo,
+    myWorkspaces,
+    workspaceOf,
+    sectionOf,
+    visibleSections,
+    canSeeSubmission,
     signIn,
     acceptEmailInvite,
-    joinWithLink,
+    joinAsGrader,
     signOut,
     sendInvite,
     resendInvite,
     revokeInvite,
-    regenerateLink,
-    setLinkActive,
     setMemberRole,
-    removeMember,
+    createWorkspace,
+    renameWorkspace,
+    deleteWorkspace,
+    addSection,
+    renameSection,
+    removeSection,
+    addStudents,
+    setStudentSection,
+    removeStudent,
+    setGraderSections,
+    removeGrader,
+    inviteGrader,
+    regenerateGraderLink,
+    setGraderLinkActive,
     createAssignment,
     updateAssignment,
     deleteAssignment,

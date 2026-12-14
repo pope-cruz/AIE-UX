@@ -10,32 +10,34 @@ const key = (p: number, s: number) => `${p}-${s}`
 
 export function SubmissionDetail() {
   const { id } = useParams()
-  const { data, currentUser } = useStore()
+  const { data, workspaceOf, canSeeSubmission } = useStore()
   const sub = data.submissions.find((s) => s.id === id)
-  const assignment = data.assignments.find((a) => a.id === sub?.assignmentId && a.ownerId === currentUser?.id)
+  const w = workspaceOf(sub?.assignmentId)
+  const assignment = data.assignments.find((a) => a.id === sub?.assignmentId)
 
-  if (!sub || !assignment)
+  if (!sub || !assignment || !w || !canSeeSubmission(w, sub))
     return (
       <div className="page">
         <Empty title="Submission not found">
-          <Link to="/" className="btn btn-ghost">Back to assignments</Link>
+          <Link to="/" className="btn btn-ghost">Back to classes</Link>
         </Empty>
       </div>
     )
 
   const siblings = data.submissions
-    .filter((s) => s.assignmentId === assignment.id)
+    .filter((s) => s.assignmentId === assignment.id && canSeeSubmission(w, s))
     .sort((a, b) => (a.student ?? '~').localeCompare(b.student ?? '~'))
 
   return (
     <div className="page page-wide">
       <div className="crumbs">
-        <Link to="/">Assignments</Link> <span>/</span>
+        <Link to="/">Classes</Link> <span>/</span>
+        <Link to={`/classes/${w.id}`}>{w.name}</Link> <span>/</span>
         <Link to={`/assignments/${assignment.id}`}>{assignment.title}</Link> <span>/</span>
         <span>{sub.student ?? sub.fileName}</span>
       </div>
 
-      <Header sub={sub} roster={assignment.roster} siblings={siblings} />
+      <Header sub={sub} roster={w.roster.map((r) => r.name)} siblings={siblings} />
 
       {sub.status !== 'checked' || !sub.result ? (
         <PendingState sub={sub} />

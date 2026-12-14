@@ -22,7 +22,7 @@ export function SignIn() {
     if (res.reason === 'needs-name') setInviteId(res.inviteId)
     else
       setError(
-        'This workspace is invite-only and that email isn’t on the list. Ask an administrator to invite you.',
+        'That email isn’t on the list. Faculty: ask an administrator to invite you. Graders: ask your instructor for the class’s grader invite link.',
       )
   }
 
@@ -34,7 +34,7 @@ export function SignIn() {
           <span className="brand-name">Essay Review</span>
         </div>
         <p className="muted">
-          A review workspace for faculty to check student essays for possible AI generation.
+          A review workspace for faculty and their graders to check student essays for possible AI generation.
         </p>
 
         <form onSubmit={submit} className="stack">
@@ -68,7 +68,7 @@ export function SignIn() {
         <div className="demo-accounts">
           <p className="muted small">Demo accounts (mock sign-in, no password):</p>
           <div className="row wrap">
-            {data.members.slice(0, 2).map((m) => (
+            {data.members.slice(0, 2).concat(data.members.filter((m) => m.role === 'grader').slice(0, 1)).map((m) => (
               <button key={m.id} className="btn btn-ghost btn-sm" onClick={() => signIn(m.email)}>
                 {m.name} · {m.role}
               </button>
